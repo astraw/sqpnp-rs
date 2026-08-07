@@ -10,8 +10,6 @@
 // - https://github.com/powei-lin/sqpnp_simple/blob/main/src/lib.rs
 // - https://github.com/terzakig/sqpnp/blob/master/sqpnp/sqpnp.cpp
 
-use std::marker::PhantomData;
-
 use glam::{Mat3, Vec2, Vec3};
 use nalgebra::{convert, Const, Matrix, Matrix3, SMatrix, SVector, Vector2, Vector3};
 
@@ -19,9 +17,9 @@ type Float = f64;
 type NVec2 = Vector2<Float>;
 type NVec3 = Vector3<Float>;
 type NVec6 = SVector<Float, 6>;
-pub type NVec9 = SVector<Float, 9>;
-pub type NMat3 = Matrix3<Float>;
-pub type NMat9 = SMatrix<Float, 9, 9>;
+type NVec9 = SVector<Float, 9>;
+type NMat3 = Matrix3<Float>;
+type NMat9 = SMatrix<Float, 9, 9>;
 type NMat3x9 = SMatrix<Float, 3, 9>;
 type NMat6 = SMatrix<Float, 6, 6>;
 type NMat9x3 = SMatrix<Float, 9, 3>;
@@ -179,23 +177,8 @@ impl Solution {
     }
 }
 
-/// Parameters used by the SQPnP algorithm.
-pub trait Parameters {
-    const RANK_TOLERANCE: Float;
-    const SQP_SQUARED_TOLERANCE: Float;
-    const SQP_DET_THRESHOLD: Float;
-    const SQP_MAX_ITERATIONS: usize;
-    const ORTHOGONALITY_SQUARED_ERROR_THRESHOLD: Float;
-    const EQUAL_VECTORS_SQUARED_DIFF: Float;
-    const EQUAL_SQUARED_ERRORS_DIFF: Float;
-    const POINT_VARIANCE_THRESHOLD: Float;
-
-    fn nearest_rotation_matrix(m: &NMat3) -> NMat3;
-    fn eigen_vectors(m: &NMat9) -> (NMat9, NVec9);
-}
-
 /// Calculate the nearest rotation matrix to `m` using SVD.
-pub fn nearest_rotation_matrix_svd(m: &NMat3) -> NMat3 {
+fn nearest_rotation_matrix_svd(m: &NMat3) -> NMat3 {
     let svd = m.svd(true, true);
     let u = svd.u.unwrap();
     let v_t = svd.v_t.unwrap();
@@ -204,81 +187,20 @@ pub fn nearest_rotation_matrix_svd(m: &NMat3) -> NMat3 {
     u * Matrix::from_diagonal(&diagonal) * v_t
 }
 
-/// Calculate the nearest rotation matrix to `m` using an algorithm derived
-/// from the FOAM algorithm.
-///
-/// This is faster than [`nearest_rotation_matrix_svd`] but is not as accurate.
-pub fn nearest_rotation_matrix_foam(m: &NMat3) -> NMat3 {
-    let det = m.determinant();
-    if det.abs() < 1e-4 {
-        return nearest_rotation_matrix_svd(m);
-    }
-
-    let n = NMat3::new(
-        m[4] * m[8] - m[5] * m[7],
-        m[2] * m[7] - m[1] * m[8],
-        m[1] * m[5] - m[2] * m[4],
-        m[5] * m[6] - m[3] * m[8],
-        m[0] * m[8] - m[2] * m[6],
-        m[2] * m[3] - m[0] * m[5],
-        m[3] * m[7] - m[4] * m[6],
-        m[1] * m[6] - m[0] * m[7],
-        m[0] * m[4] - m[1] * m[3],
-    );
-    let lm = m.magnitude_squared();
-    let ln = n.magnitude_squared();
-
-    let mut l = 0.5 * (lm + 3.);
-    if det < 0. {
-        l = -l;
-    }
-
-    let mut l_prev = 0.;
-    for _ in 0..15 {
-        if (l - l_prev).abs() <= 1e-12 * l_prev.abs() {
-            break;
-        }
-
-        let x = l * l - lm;
-        let p = x * x - 8. * l * det - 4. * ln;
-        let pp = 8. * (0.5 * x * l - det);
-        l_prev = l;
-        l -= p / pp;
-    }
-
-    let mmt = m * m.transpose();
-    let o = mmt * m;
-    let a = l * l + lm;
-    let denom = l * (l * l - lm) - 2. * det;
-    let denom = denom.recip();
-    ((a * m) + 2. * (l * n - o)) * denom
-}
-
 /// Generate Eigen vectors, and initial Eigen values given the omega matrix,
 /// using QR decomposition.
-///
-/// This is faster than [`eigen_vectors_svd`], but less accurate.
-pub fn eigen_vectors_rrqr(m: &NMat9) -> (NMat9, NVec9) {
+fn eigen_vectors_rrqr(m: &NMat9) -> (NMat9, NVec9) {
     let qr = m.col_piv_qr();
     let q = qr.q();
     let r = qr.unpack_r().diagonal().abs();
     (q, r)
 }
 
-/// Generate Eigen vectors, and initial Eigen values given the omega matrix,
-/// using SVD.
-pub fn eigen_vectors_svd(m: &NMat9) -> (NMat9, NVec9) {
-    let svd = m.svd(true, false);
-    let u = svd.u.unwrap();
-    let s = svd.singular_values;
-    (u, s)
-}
-
 /// Default parameters for the SQPnP algorithm.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct DefaultParameters;
+struct DefaultParameters;
 
-impl Parameters for DefaultParameters {
+impl DefaultParameters {
     const RANK_TOLERANCE: Float = 1e-7;
     const SQP_SQUARED_TOLERANCE: Float = 1e-10;
     const SQP_DET_THRESHOLD: Float = 1.01;
@@ -286,8 +208,6 @@ impl Parameters for DefaultParameters {
     const ORTHOGONALITY_SQUARED_ERROR_THRESHOLD: Float = 1e-8;
     const EQUAL_VECTORS_SQUARED_DIFF: Float = 1e-10;
     const EQUAL_SQUARED_ERRORS_DIFF: Float = 1e-6;
-    const POINT_VARIANCE_THRESHOLD: Float = 1e-5;
-
     fn nearest_rotation_matrix(m: &NMat3) -> NMat3 {
         // NOTE: The default method in the C++ implementation is FOAM, but the
         // accuracy is sufficiently reduced that the SVD method is being used
@@ -303,22 +223,12 @@ impl Parameters for DefaultParameters {
 /// A SQPnP solver.
 ///
 /// This struct can be stored to minimise memory allocations used for solutions.
-#[derive(Clone, Debug)]
-pub struct Solver<P = DefaultParameters> {
-    _parameters: PhantomData<P>,
+#[derive(Clone, Debug, Default)]
+pub struct Solver {
     solutions: Vec<Solution>,
 }
 
-impl<P> Default for Solver<P> {
-    fn default() -> Self {
-        Solver {
-            _parameters: PhantomData,
-            solutions: Vec::new(),
-        }
-    }
-}
-
-impl<P: Parameters> Solver<P> {
+impl Solver {
     /// A list of all found solutions during the previous call to [`Self::solve()`].
     pub fn solutions(&self) -> &[Solution] {
         &self.solutions
@@ -340,12 +250,14 @@ impl<P: Parameters> Solver<P> {
     }
 
     /// Create a new SQPnP solver.
-    pub fn new() -> Solver<P> {
+    pub fn new() -> Solver {
         Solver::default()
     }
 
     fn nearest_rotation_matrix(r: &NVec9) -> NVec9 {
-        mat3_to_vec9(&P::nearest_rotation_matrix(&vec9_to_mat3(r)))
+        mat3_to_vec9(&DefaultParameters::nearest_rotation_matrix(&vec9_to_mat3(
+            r,
+        )))
     }
 
     fn handle_solution(
@@ -370,7 +282,7 @@ impl<P: Parameters> Solver<P> {
             min_sq_err = new_sq_err;
         }
 
-        if (new_sq_err - old_sq_err).abs() > P::EQUAL_SQUARED_ERRORS_DIFF {
+        if (new_sq_err - old_sq_err).abs() > DefaultParameters::EQUAL_SQUARED_ERRORS_DIFF {
             if old_sq_err > new_sq_err {
                 self.solutions.clear();
                 self.solutions.push(solution);
@@ -380,7 +292,7 @@ impl<P: Parameters> Solver<P> {
 
         for existing in &mut self.solutions {
             let e = (existing.rotation - solution.rotation).magnitude_squared();
-            if e >= P::EQUAL_VECTORS_SQUARED_DIFF {
+            if e >= DefaultParameters::EQUAL_VECTORS_SQUARED_DIFF {
                 continue;
             }
 
@@ -645,7 +557,9 @@ impl<P: Parameters> Solver<P> {
         let mut delta_len_sq = Float::MAX;
         let mut step = 0;
 
-        while delta_len_sq > P::SQP_SQUARED_TOLERANCE && step < P::SQP_MAX_ITERATIONS {
+        while delta_len_sq > DefaultParameters::SQP_SQUARED_TOLERANCE
+            && step < DefaultParameters::SQP_MAX_ITERATIONS
+        {
             step += 1;
             let delta = Self::solve_sqp_system(&r, omega);
             r += delta;
@@ -659,7 +573,7 @@ impl<P: Parameters> Solver<P> {
             det_r = -det_r;
         }
 
-        let clean_r = if det_r > P::SQP_DET_THRESHOLD {
+        let clean_r = if det_r > DefaultParameters::SQP_DET_THRESHOLD {
             Self::nearest_rotation_matrix(&r)
         } else {
             r
@@ -853,10 +767,12 @@ impl<P: Parameters> Solver<P> {
         else {
             return false;
         };
-        let (eigen_vectors, eigen_values) = P::eigen_vectors(&omega);
+        let (eigen_vectors, eigen_values) = DefaultParameters::eigen_vectors(&omega);
 
         let mut num_null_vectors = 0;
-        while num_null_vectors < 8 && eigen_values[7 - num_null_vectors] < P::RANK_TOLERANCE {
+        while num_null_vectors < 8
+            && eigen_values[7 - num_null_vectors] < DefaultParameters::RANK_TOLERANCE
+        {
             num_null_vectors += 1;
         }
 
@@ -872,7 +788,7 @@ impl<P: Parameters> Solver<P> {
             let e_mat = vec9_to_mat3(&e);
             let o_err = orthogonality_error(&e_mat);
 
-            if o_err < P::ORTHOGONALITY_SQUARED_ERROR_THRESHOLD {
+            if o_err < DefaultParameters::ORTHOGONALITY_SQUARED_ERROR_THRESHOLD {
                 let det_e = e_mat.determinant();
                 let r = e * det_e;
                 let t = p * r;
@@ -983,7 +899,7 @@ mod tests {
             vec2(-0.2499, -0.2499),
         ];
 
-        let mut solver = Solver::<DefaultParameters>::new();
+        let mut solver = Solver::new();
         assert!(solver.solve(&p3d, &p2d, None));
 
         let solution = solver.best_solution().unwrap();
@@ -1034,7 +950,7 @@ mod tests {
         let p3d_t = p3d.map(|p| (r * p) + t);
         let p2d = p3d_t.map(|p| p.truncate() / p.z);
 
-        let mut solver = Solver::<DefaultParameters>::new();
+        let mut solver = Solver::new();
         assert!(solver.solve(&p3d, &p2d, None));
 
         let solution = solver.best_solution().unwrap();
@@ -1120,7 +1036,7 @@ mod tests {
             println!("v {} {} 1", p.x, p.y);
         }
 
-        let mut solver = Solver::<DefaultParameters>::new();
+        let mut solver = Solver::new();
         assert!(solver.solve(&p3d, &p2d, None));
 
         let solution = solver.best_solution().unwrap();
@@ -1198,7 +1114,7 @@ mod tests {
             println!("v {} {} 0.0", p.x * 0.001, p.y * 0.001);
         }
 
-        let mut solver = Solver::<DefaultParameters>::new();
+        let mut solver = Solver::new();
         assert!(solver.solve(&p3d, &p2d, None));
 
         let solution = solver.best_solution().unwrap();
