@@ -8,10 +8,11 @@ license = "MIT OR Apache-2.0"
 keywords = ["sqpnp", "cv", "vision", "pose"]
 categories = ["computer-vision"]
 edition = "2021"
+rust-version = "1.89"
 
 [dependencies]
 glam = "0.30"
-nalgebra = { version = "0.34", features = ["convert-glam030"] }
+nalgebra = { version = "0.35", features = ["convert-glam030"] }
 
 [dev-dependencies]
 rand = "0.9"
